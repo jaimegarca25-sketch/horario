@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>JAIME'S HORARIOS - Suite Académica</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@100;300;400;700;900&display=swap" rel="stylesheet">
+    
+    <!-- Firebase SDKs & Persistence Logic -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, collection, getDocs, deleteDoc, query } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'jaimes-horarios';
+
+        window.db = db;
+        window.auth = auth;
+        window.appId = appId;
+
+        // Persistence Engine
+        window.loadCloudData = async () => {
+            const user = auth.currentUser;
+            if (!user) return;
+            try {
+                const eventsCol = collection(db, 'artifacts', appId, 'users', user.uid, 'events');
+                const eventDocs = await getDocs(eventsCol);
+                window.events = {};
+                eventDocs.forEach(docSnap => {
+                    window.events[docSnap.id] = docSnap.data().items || [];
+                });
+
+                const gradesCol = collection(db, 'artifacts', appId, 'users', user.uid, 'grades');
+                const gradeDocs = await getDocs(gradesCol);
+                window.subjectGrades = {};
+                gradeDocs.forEach(docSnap => {
+                    window.subjectGrades[docSnap.id] = docSnap.data().rows || [];
+                });
+            } catch (error) {
+                console.error("Error loading sync data.");
+            }
+        };
+
+        window.saveEventsToCloud = async (dateKey) => {
+            const user = auth.currentUser;
+            if (!user) return;
+            const docRef = doc(db, 'artifacts', appId, 'users', user.uid, 'events', dateKey);
+            await setDoc(docRef, { items: window.events[dateKey] || [] });
+        };
+
+        window.saveGradesToCloud = async (subjectId) => {
+            const user = auth.currentUser;
+            if (!user) return;
+            const docRef = doc(db, 'artifacts', appId, 'users', user.uid, 'grades', subjectId);
+            await setDoc(docRef, { rows: window.subjectGrades[subjectId] || [] });
+        };
+
+        const initAuth = async () => {
+            if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                await signInWithCustomToken(auth, __initial_auth_token);
+            } else {
+                await signInAnonymously(auth);
+            }
+        };
+
+        onAuthStateChanged(auth, async (user) => {
+            if (user) {
+                await window.loadCloudData();
+                window.isDataLoaded = true;
+                if (typeof render === 'function') render();
+            }
+        });
+
+        initAuth();
+    </script>
+
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        
+        body.mode-study { background-color: #000 !important; color: #fff !important; }
+        body.mode-rest { background-color: #EAFF00 !important; color: #000 !important; }
+        
+        .transition-theme { transition: background-color 0.7s ease, color 0.7s ease; }
+        
+        .timer-display { font-size: 12rem; line-height: 1; font-weight: 300; letter-spacing: -0.05em; }
+        @media (max-width: 768px) { .timer-display { font-size: 5rem; } }
+
+        .nav-btn.active { border-bottom: 2px solid currentColor; opacity: 1; }
+        .nav-btn { opacity: 0.3; transition: all 0.3s ease; cursor: pointer; }
+        .nav-btn:hover { opacity: 1; }
+
+        .chat-view-height { height: calc(100vh - 280px); }
+
+        .loading-dots:after {
+            content: '.';
+            animation: dots 1.5s steps(5, end) infinite;
+        }
+        @keyframes dots {
+            0%, 20% { color: rgba(0,0,0,0); text-shadow: .25em 0 0 rgba(0,0,0,0), .5em 0 0 rgba(0,0,0,0); }
+            40% { color: black; text-shadow: .25em 0 0 rgba(0,0,0,0), .5em 0 0 rgba(0,0,0,0); }
+            60% { text-shadow: .25em 0 0 black, .5em 0 0 rgba(0,0,0,0); }
+            80%, 100% { text-shadow: .25em 0 0 black, .5em 0 0 black; }
+        }
+    </style>
+</head>
+<body class="bg-white text-black transition-theme selection:bg-black selection:text-white">
+
+    <nav id="main-nav" class="sticky top-0 z-50 backdrop-blur-md border-b border-black/5 bg-white/90 transition-colors duration-700">
+        <div class="max-w-7xl mx-auto px-6 h-20 flex items-center justify-between">
+            <div class="flex items-center gap-4 sm:gap-8 overflow-x-auto no-scrollbar">
+                <button onclick="setView('home')" class="nav-btn active text-[9px] font-black uppercase tracking-[0.2em] whitespace-nowrap py-1">Horario</button>
+                <button onclick="setView('planner')" class="nav-btn text-[9px] font-black uppercase tracking-[0.2em] whitespace-nowrap py-1">Planificador</button>
+                <button onclick="setView('grades')" class="nav-btn text-[9px] font-black uppercase tracking-[0.2em] whitespace-nowrap py-1">Notas</button>
+                <button onclick="setView('focus')" class="nav-btn text-[9px] font-black uppercase tracking-[0.2em] whitespace-nowrap py-1">Enfoque</button>
+                <button onclick="setView('chat')" class="nav-btn text-[9px] font-black uppercase tracking-[0.2em] whitespace-nowrap py-1 flex items-center gap-1">
+                    <i data-lucide="sparkles" class="w-3 h-3"></i> Intelligence IA
+                </button>
+            </div>
+            <div id="nav-tag" class="text-[10px] font-black uppercase tracking-[0.2em] opacity-20 hidden md:block">Jaime's OS v2.5</div>
+        </div>
+    </nav>
+
+    <main id="view-container" class="w-full">
+        <div class="flex flex-col items-center justify-center h-64 gap-4">
+            <div class="w-8 h-8 border-4 border-black border-t-transparent rounded-full animate-spin"></div>
+            <p class="opacity-20 italic text-sm font-bold uppercase tracking-widest">Iniciando Redes Neuronales...</p>
+        </div>
+    </main>
+
+    <footer id="main-footer" class="max-w-7xl mx-auto px-6 py-20 border-t border-black/5 flex justify-end">
+        <p class="text-[10px] font-bold opacity-20 uppercase tracking-[0.8em]">JAIME'S HORARIOS • 2026</p>
+    </footer>
+
+    <script type="text/javascript">
+        // --- GEMINI API INTEGRATION ---
+        const apiKey = "";
+        const modelName = "gemini-2.5-flash-preview-09-2025";
+
+        async function callGemini(prompt, isJson = false) {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
+            const payload = {
+                contents: [{ parts: [{ text: prompt }] }],
+                systemInstruction: { parts: [{ text: "Eres FYCO Intelligence, la IA de Jaime de la UCA. Eres extremadamente profesional, minimalista y experta en Finanzas, Contabilidad y Economía. Responde siempre en español." }] }
+            };
+
+            if (isJson) {
+                payload.generationConfig = { responseMimeType: "application/json" };
+            }
+
+            const delays = [1000, 2000, 4000, 8000, 16000];
+            for (let i = 0; i <= delays.length; i++) {
+                try {
+                    const response = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    if (!response.ok) throw new Error('API Error');
+                    const data = await response.json();
+                    return data.candidates?.[0]?.content?.parts?.[0]?.text || "Sin respuesta.";
+                } catch (error) {
+                    if (i === delays.length) {
+                        return "Lo siento Jaime, he agotado los reintentos. Verifica tu conexión.";
+                    }
+                    await new Promise(res => setTimeout(res, delays[i]));
+                }
+            }
+        }
+
+        // --- GLOBAL STATE ---
+        let currentView = 'home';
+        if (!window.events) window.events = {}; 
+        if (!window.subjectGrades) window.subjectGrades = {}; 
+        let selectedDate = new Date();
+        let selectedSubject = null;
+        let activeGradeSubject = null;
+        let timerMode = 'study'; 
+        let timeLeft = 50 * 60;
+        let isTimerRunning = false;
+        let timerInterval = null;
+        let audioCtx = null;
+        let noiseSource = null;
+        let chatMessages = [{ role: 'assistant', text: 'Hola Jaime. Estoy listo para ayudarte con resúmenes detallados de tus asignaturas o para planificar tu semana de estudio en la UCA.' }];
+        let isChatLoading = false;
+        let currentDailyQuote = { text: "La disciplina es el puente entre las metas y los logros.", author: "Jim Rohn" };
+
+        const scheduleData = [
+            { id: 'estadistica', name: 'ESTADÍSTICA AVANZADA', isRecovery: true, slots: [], details: { examen: '02 JUNIO 2026', evaluacion: [{ parte: 'Examen Recuperación', peso: '100%' }], temario: ['Inferencia Estadística', 'Contrastes de Hipótesis', 'Regresión', 'Varianza'] } },
+            { id: 'matematicas', name: 'MATEMÁTICAS', isRecovery: true, slots: [], details: { examen: '01 JUNIO 2026', evaluacion: [{ parte: 'Examen Recuperación', peso: '100%' }], temario: ['Álgebra Lineal', 'Cálculo Diferencial', 'Integración', 'Optimización'] } },
+            { id: 'historia', name: 'HISTORIA ECONÓMICA', slots: [{ day: 'Lunes', start: 11, end: 13 }, { day: 'Jueves', start: 9, end: 11 }], details: { examen: '15 JUNIO 2026', evaluacion: [{ parte: 'Examen Final', peso: '60%' }, { parte: 'Prácticas', peso: '40%' }], temario: ['Pre-Industrial', 'Gran Divergencia', 'Globalización'] } },
+            { id: 'micro', name: 'MICROECONOMÍA', slots: [{ day: 'Martes', start: 11, end: 13 }, { day: 'Viernes', start: 9, end: 11 }], details: { examen: '17 JUNIO 2026', evaluacion: [{ parte: 'Parcial', peso: '30%' }, { parte: 'Final', peso: '70%' }], temario: ['Consumidor', 'Producción', 'Mercados'] } },
+            { id: 'instrumentos', name: 'ANÁLISIS DEL ENTORNO', slots: [{ day: 'Lunes', start: 9, end: 11 }, { day: 'Miércoles', start: 9, end: 11 }], details: { examen: '17 JUNIO 2026', evaluacion: [{ parte: 'Proyecto País', peso: '50%' }, { parte: 'Pruebas', peso: '50%' }], temario: ['Macromagnitudes', 'Ciclos', 'Sector Exterior'] } },
+            { id: 'gestion', name: 'GESTIÓN FINANCIERA', slots: [{ day: 'Martes', start: 9, end: 11 }, { day: 'Viernes', start: 11, end: 13 }], details: { examen: '03 JUNIO 2026', evaluacion: [{ parte: 'Teoría', peso: '40%' }, { parte: 'Práctica', peso: '40%' }, { parte: 'Actitud', peso: '20%' }], temario: ['Fundamentos', 'Valoración', 'VAN/TIR', 'Estructura Capital'] } }
+        ];
+
+        // --- CORE LOGIC ---
+        function setView(view) {
+            currentView = view;
+            document.querySelectorAll('.nav-btn').forEach(btn => {
+                btn.classList.remove('active');
+                if(btn.innerText.toLowerCase().includes(view) || (view === 'chat' && btn.innerText.includes('Intelligence'))) btn.classList.add('active');
+            });
+            if (view !== 'focus') {
+                document.body.className = 'bg-white text-black transition-theme selection:bg-black selection:text-white';
+                document.getElementById('main-nav').className = 'sticky top-0 z-50 backdrop-blur-md border-b border-black/5 bg-white/90 transition-colors duration-700';
+                stopNoise();
+            }
+            render();
+            window.scrollTo(0, 0);
+        }
+
+        async function fetchNewQuote() {
+            const btn = document.getElementById('quote-btn');
+            if(btn) btn.innerHTML = '<span class="animate-spin inline-block mr-2"><i data-lucide="loader-2"></i></span>';
+            const response = await callGemini("Genera una frase corta, minimalista y extremadamente potente sobre el éxito, la disciplina o la economía para un estudiante de FYCO. Devuélvela en formato JSON: { 'text': '...', 'author': '...' }", true);
+            try {
+                currentDailyQuote = JSON.parse(response);
+            } catch(e) {
+                currentDailyQuote = { text: response, author: "FYCO AI" };
+            }
+            render();
+        }
+
+        async function generateStudyPlan() {
+            const btn = document.getElementById('planner-ai-btn');
+            btn.disabled = true;
+            btn.innerText = "✨ Generando plan...";
+            const prompt = `Como experto académico, crea un plan de estudio semanal detallado para Jaime. Tiene estas asignaturas: ${scheduleData.map(s => s.name).join(', ')}. Tiene exámenes en Junio. Propón un horario de estudio alternativo a sus clases para maximizar su rendimiento. Sé muy esquemático.`;
+            const plan = await callGemini(prompt);
+            const dateKey = selectedDate.toLocaleDateString('sv-SE');
+            if(!window.events[dateKey]) window.events[dateKey] = [];
+            window.events[dateKey].push({ id: Date.now().toString(), startHour: "09:00", endHour: "21:00", text: "PLAN DE ESTUDIO IA: " + plan.substring(0, 100) + "..." });
+            chatMessages.push({ role: 'assistant', text: "He analizado tu carga académica y he generado un plan maestro. Puedes verlo en tu Planificador o leerlo aquí: \n\n" + plan });
+            setView('chat');
+        }
+
+        async function generateMockExams() {
+            const btn = document.getElementById('exam-gen-btn');
+            btn.disabled = true;
+            btn.innerText = "✨ Generando preguntas...";
+            const prompt = `Genera 5 preguntas de examen complejas tipo UCA para la asignatura: ${selectedSubject.name}. Incluye soluciones breves al final.`;
+            const exam = await callGemini(prompt);
+            chatMessages.push({ role: 'assistant', text: `Aquí tienes un simulacro de examen para **${selectedSubject.name}**:\n\n` + exam });
+            setView('chat');
+        }
+
+        function render() {
+            if (!window.isDataLoaded) return;
+            const container = document.getElementById('view-container');
+            if (!container) return;
+            container.innerHTML = '';
+            switch(currentView) {
+                case 'home': renderHome(container); break;
+                case 'planner': renderPlanner(container); break;
+                case 'grades': renderGrades(container); break;
+                case 'focus': renderFocus(container); break;
+                case 'chat': renderChat(container); break;
+                case 'details': renderDetails(container); break;
+            }
+            if (window.lucide) lucide.createIcons();
+        }
+
+        function renderHome(container) {
+            const quote = currentDailyQuote;
+            const days = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'];
+            const hours = [9, 10, 11, 12];
+            container.innerHTML = `
+                <div class="max-w-7xl mx-auto px-6 py-12">
+                    <header class="mb-16 border-b border-black/5 pb-16 flex flex-col md:flex-row justify-between items-baseline gap-4">
+                        <div>
+                            <h1 class="text-4xl font-light tracking-[0.3em] uppercase mb-2">JAIME'S <span class="font-bold">HORARIOS</span></h1>
+                            <p class="text-[10px] font-bold uppercase tracking-[0.5em] opacity-30 italic">Academic Intelligence • v2.5</p>
+                        </div>
+                        <div class="text-[10px] font-bold uppercase tracking-[0.2em] opacity-40 flex items-center gap-3">
+                            <i data-lucide="calendar"></i> ${new Intl.DateTimeFormat('es-ES', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())}
+                        </div>
+                    </header>
+                    <section class="mb-24 py-12 border-b border-black/5 flex flex-col md:flex-row gap-12 items-start">
+                        <div class="flex-1">
+                            <div class="flex items-center gap-4 mb-6 opacity-20"><i data-lucide="quote" class="fill-black"></i><span class="text-[10px] font-bold uppercase tracking-[0.4em]">Pensamiento del día</span></div>
+                            <h2 class="text-3xl md:text-5xl font-light tracking-tight leading-snug mb-4 font-serif italic">"${quote.text}"</h2>
+                            <p class="text-xs font-bold uppercase tracking-[0.2em] opacity-30">— ${quote.author}</p>
+                        </div>
+                        <button id="quote-btn" onclick="fetchNewQuote()" class="mt-8 px-6 py-3 border border-black/5 rounded-full text-[10px] font-black uppercase tracking-widest hover:bg-black hover:text-white transition-all flex items-center gap-2">
+                           ✨ Nuevo Pensamiento
+                        </button>
+                    </section>
+                    <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-px bg-black/5 border border-black/5 mb-32">
+                        ${scheduleData.map(s => `
+                            <button onclick="showDetails('${s.id}')" class="group p-10 bg-white hover:bg-black hover:text-white transition-all duration-500 text-left relative">
+                                ${s.isRecovery ? `<div class="absolute top-4 right-4 text-amber-500 group-hover:text-white"><i data-lucide="alert-circle"></i></div>` : ''}
+                                <div class="text-[9px] font-bold uppercase opacity-30 group-hover:opacity-50 mb-6">${s.isRecovery ? 'Recuperación' : 'Asignatura'}</div>
+                                <h3 class="text-xs font-bold tracking-tighter mb-8 leading-tight uppercase line-clamp-2">${s.name}</h3>
+                                <i data-lucide="arrow-right" class="opacity-0 group-hover:opacity-100 transition-all"></i>
+                            </button>`).join('')}
+                    </div>
+                    <div class="mb-32 overflow-x-auto no-scrollbar">
+                        <table class="w-full border-collapse min-w-[900px]">
+                            <thead><tr class="border-b border-black/10"><th class="p-8 text-left text-[10px] font-bold text-black/20 uppercase tracking-[0.4em] w-32">Hora</th>${days.map(d => `<th class="p-8 text-center text-[11px] font-bold text-black uppercase tracking-[0.3em]">${d}</th>`).join('')}</tr></thead>
+                            <tbody>
+                                ${hours.map(h => `
+                                    <tr class="border-b border-black/5 last:border-0">
+                                        <td class="p-8 text-xs font-bold text-black/20 align-top">${h < 10 ? '0'+h : h}:00</td>
+                                        ${days.map(d => {
+                                            const subject = scheduleData.find(s => s.slots.some(sl => sl.day === d && h >= sl.start && h < sl.end));
+                                            if (subject && subject.slots.some(sl => sl.day === d && sl.start === h)) {
+                                                return `<td rowspan="2" class="p-1"><button onclick="showDetails('${subject.id}')" class="w-full h-full min-h-[160px] p-6 flex flex-col justify-between text-left transition-all duration-500 hover:bg-black hover:text-white group border border-transparent hover:border-black"><div class="flex justify-between items-start opacity-30 group-hover:opacity-50"><i data-lucide="clock"></i><span class="text-[9px] font-bold tracking-widest uppercase">${h}:00 — ${h+2}:00</span></div><div><h4 class="text-sm font-bold tracking-tight mb-1 uppercase">${subject.name}</h4><div class="w-[20px] h-[1px] bg-current opacity-30"></div></div></button></td>`;
+                                            } else if (subject) return '';
+                                            return `<td class="p-1 h-24"><div class="h-full w-full bg-black/[0.01]"></div></td>`;
+                                        }).join('')}
+                                    </tr>`).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>`;
+        }
+
+        function renderPlanner(container) {
+            const dateKey = selectedDate.toLocaleDateString('sv-SE');
+            const dayEvents = window.events[dateKey] || [];
+
+            container.innerHTML = `
+                <div class="max-w-7xl mx-auto px-6 py-12">
+                    <header class="mb-20 flex flex-col md:flex-row justify-between items-end gap-8">
+                        <div>
+                            <h1 class="text-4xl font-light tracking-[0.3em] uppercase mb-4">Planificador</h1>
+                            <p class="text-[10px] font-bold uppercase tracking-[0.5em] opacity-30">Sincronización en tiempo real</p>
+                        </div>
+                        <button id="planner-ai-btn" onclick="generateStudyPlan()" class="px-8 py-4 bg-black text-white text-[10px] font-black uppercase tracking-widest rounded-full hover:scale-105 transition-all">
+                            ✨ Generar Plan de Estudio Automático
+                        </button>
+                    </header>
+                    <div class="grid lg:grid-cols-12 gap-16">
+                        <div class="lg:col-span-7">
+                            <div class="flex items-center justify-between mb-12">
+                                <h2 class="text-xl font-bold uppercase tracking-widest">${new Intl.DateTimeFormat('es-ES', { month: 'long', year: 'numeric' }).format(selectedDate)}</h2>
+                                <div class="flex gap-4"><button onclick="changeMonth(-1)" class="p-2 hover:bg-black hover:text-white rounded-sm transition-all"><i data-lucide="chevron-left"></i></button><button onclick="changeMonth(1)" class="p-2 hover:bg-black hover:text-white rounded-sm transition-all"><i data-lucide="chevron-right"></i></button></div>
+                            </div>
+                            <div class="grid grid-cols-7 gap-px bg-black/5 border border-black/5">
+                                ${['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map(d => `<div class="bg-white p-4 text-center text-[10px] font-black opacity-30 uppercase tracking-widest border-b border-black/5">${d}</div>`).join('')}
+                                ${Array.from({length: 35}, (_, i) => {
+                                    const d = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
+                                    const offset = d.getDay() === 0 ? 6 : d.getDay() - 1;
+                                    const day = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), i - offset + 1);
+                                    if(day.getMonth() !== selectedDate.getMonth()) return `<div class="h-24 bg-black/[0.01]"></div>`;
+                                    const dKey = day.toLocaleDateString('sv-SE');
+                                    const isSelected = dKey === dateKey;
+                                    const hasEvents = window.events[dKey]?.length > 0;
+                                    return `<button onclick="selectDate('${day.toISOString()}')" class="h-24 p-4 bg-white relative transition-all text-left hover:bg-black hover:text-white ${isSelected ? 'bg-black text-white' : ''}"><span class="text-xs font-bold">${day.getDate()}</span>${hasEvents ? `<div class="absolute bottom-4 right-4 w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white' : 'bg-black'}"></div>` : ''}</button>`;
+                                }).join('')}
+                            </div>
+                        </div>
+                        <div class="lg:col-span-5 border-l border-black/5 pl-0 lg:pl-16">
+                            <div class="flex justify-between items-baseline mb-12">
+                                <h3 class="text-2xl font-light tracking-tight uppercase">${new Intl.DateTimeFormat('es-ES', { weekday: 'long', day: 'numeric' }).format(selectedDate)}</h3>
+                                <button onclick="toggleEventForm()" class="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest hover:opacity-50"><i data-lucide="plus"></i> Añadir</button>
+                            </div>
+                            <div id="event-form" class="hidden mb-12 p-8 border border-black bg-black text-white rounded-sm space-y-6">
+                                <div class="grid grid-cols-2 gap-4">
+                                    <div><label class="text-[9px] opacity-50 block uppercase mb-1">In</label><input id="ev-in" type="time" class="bg-transparent border-b border-white/20 w-full py-2 outline-none font-light text-lg text-white" value="09:00"></div>
+                                    <div><label class="text-[9px] opacity-50 block uppercase mb-1">Out</label><input id="ev-out" type="time" class="bg-transparent border-b border-white/20 w-full py-2 outline-none font-light text-lg text-white" value="10:00"></div>
+                                </div>
+                                <input id="ev-text" type="text" placeholder="Tarea..." class="bg-transparent border-b border-white/20 w-full py-2 outline-none text-sm text-white">
+                                <button onclick="saveEvent()" class="w-full py-4 bg-white text-black text-[10px] font-black uppercase tracking-widest">Sincronizar</button>
+                            </div>
+                            <div class="space-y-4">
+                                ${dayEvents.length === 0 ? `<div class="py-20 text-center opacity-20 italic">No hay planes para hoy</div>` : dayEvents.map(ev => `
+                                    <div class="flex gap-8 items-start py-6 border-b border-black/5 group">
+                                        <div class="text-[9px] font-black opacity-30 uppercase w-20 flex flex-col"><span>In: ${ev.startHour}</span><span>Out: ${ev.endHour}</span></div>
+                                        <p class="flex-1 text-sm font-medium uppercase">${ev.text}</p>
+                                        <button onclick="deleteEvent('${ev.id}')" class="opacity-0 group-hover:opacity-100 transition-opacity"><i data-lucide="trash-2"></i></button>
+                                    </div>`).join('')}
+                            </div>
+                        </div>
+                    </div>
+                </div>`;
+        }
+
+        function renderGrades(container) {
+            const subject = scheduleData.find(s => s.id === activeGradeSubject);
+            const rows = window.subjectGrades[activeGradeSubject] || [];
+            const totalWeight = rows.reduce((acc, curr) => acc + Number(curr.weight || 0), 0);
+            const finalScore = rows.reduce((acc, curr) => acc + (Number(curr.score || 0) * (Number(curr.weight || 0) / 100)), 0).toFixed(2);
+
+            container.innerHTML = `
+                <div class="max-w-7xl mx-auto px-6 py-12">
+                    <header class="mb-20"><h1 class="text-4xl font-light tracking-[0.3em] uppercase mb-4 text-black">Calculadora de Notas</h1><p class="text-[10px] font-bold uppercase tracking-[0.5em] opacity-30 text-black">Control Ponderado</p></header>
+                    <div class="grid lg:grid-cols-12 gap-16">
+                        <div class="lg:col-span-4 space-y-4">
+                            ${scheduleData.map(s => `
+                                <button onclick="setActiveGrade('${s.id}')" class="w-full p-6 text-left border transition-all duration-300 rounded-sm relative ${activeGradeSubject === s.id ? 'bg-black text-white border-black' : 'bg-white border-black/5 hover:border-black'}">
+                                    ${s.isRecovery ? `<div class="absolute top-2 right-2 text-amber-500"><i data-lucide="alert-circle"></i></div>` : ''}
+                                    <span class="text-xs font-bold uppercase">${s.name}</span>
+                                </button>`).join('')}
+                        </div>
+                        <div class="lg:col-span-8">
+                            ${subject ? `
+                                <div class="space-y-8 animate-in fade-in duration-500">
+                                    <div class="flex justify-between items-end border-b border-black pb-8">
+                                        <div><h2 class="text-3xl font-light tracking-tight uppercase text-black">${subject.name}</h2><span class="text-[10px] font-bold opacity-40 text-black">Total: ${totalWeight}%</span></div>
+                                        <span class="text-5xl font-black text-black">${finalScore}</span>
+                                    </div>
+                                    <div class="space-y-4">
+                                        ${rows.map(r => `
+                                            <div class="grid grid-cols-12 gap-4 items-center border-b border-black/5 py-4">
+                                                <div class="col-span-7 text-black"><input type="text" onchange="updateGradeRow('${r.id}', 'name', this.value)" value="${r.name}" placeholder="Parte..." class="w-full bg-transparent outline-none text-sm font-medium"></div>
+                                                <div class="col-span-2 text-black"><input type="number" onchange="updateGradeRow('${r.id}', 'weight', this.value)" value="${r.weight || ''}" placeholder="%" class="w-full text-center outline-none font-bold"></div>
+                                                <div class="col-span-2 text-black"><input type="number" step="0.1" onchange="updateGradeRow('${r.id}', 'score', this.value)" value="${r.score || ''}" placeholder="0.0" class="w-full text-center outline-none font-black"></div>
+                                                <button onclick="deleteGradeRow('${r.id}')" class="col-span-1 opacity-20 hover:opacity-100 text-black"><i data-lucide="trash-2"></i></button>
+                                            </div>`).join('')}
+                                        <button onclick="addGradeRow()" class="w-full py-4 border border-dashed border-black/10 text-[10px] font-black uppercase tracking-widest opacity-40 hover:opacity-100 transition-all text-black">Añadir Componente</button>
+                                    </div>
+                                </div>` : `<div class="h-64 border border-dashed border-black/10 flex items-center justify-center opacity-20 italic text-black">Selecciona asignatura</div>`}
+                        </div>
+                    </div>
+                </div>`;
+        }
+
+        function renderChat(container) {
+            container.innerHTML = `
+                <div class="w-full flex flex-col items-center">
+                    <main class="md:w-[60%] w-[95%] pt-12 flex flex-col chat-view-height">
+                        <div class="flex items-center justify-between mb-8 border-b border-black/5 pb-8">
+                            <div class="flex items-center gap-4">
+                                <div class="w-12 h-12 bg-black rounded-2xl flex items-center justify-center text-white shadow-xl"><i data-lucide="terminal"></i></div>
+                                <div><h1 class="text-xl font-black tracking-tight uppercase text-black">FYCO INTELLIGENCE</h1><div class="flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span><p class="text-[10px] font-bold uppercase tracking-widest opacity-40 text-black">Matriz Neural Activa</p></div></div>
+                            </div>
+                        </div>
+
+                        <div id="chat-messages" class="flex-1 overflow-y-auto px-2 space-y-12 mb-10 no-scrollbar scroll-smooth">
+                            ${chatMessages.map(msg => `
+                                <div class="flex gap-6 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}">
+                                    ${msg.role === 'assistant' ? '<div class="w-10 h-10 rounded-xl bg-black text-white flex-shrink-0 flex items-center justify-center shadow-lg"><i data-lucide="sparkles"></i></div>' : ''}
+                                    <div class="w-full p-10 rounded-[2.5rem] text-lg leading-relaxed ${msg.role === 'user' ? 'bg-black text-white shadow-2xl' : 'bg-white border border-black/10 shadow-sm'}">
+                                        <div class="flex items-center gap-2 mb-6 opacity-30">
+                                            <i data-lucide="${msg.role === 'user' ? 'user' : 'bot'}"></i>
+                                            <span class="text-[10px] font-black uppercase tracking-[0.3em]">${msg.role === 'user' ? 'Sesión Jaime' : 'Intelligence Engine'}</span>
+                                        </div>
+                                        <div class="whitespace-pre-wrap font-medium">${msg.text}</div>
+                                    </div>
+                                    ${msg.role === 'user' ? '<div class="w-10 h-10 rounded-xl bg-black/5 flex-shrink-0 flex items-center justify-center text-black"><i data-lucide="user"></i></div>' : ''}
+                                </div>`).join('')}
+                            ${isChatLoading ? `<div class="flex justify-start gap-4"><div class="w-10 h-10 rounded-xl bg-black text-white flex items-center justify-center"><i data-lucide="sparkles" class="animate-pulse"></i></div><div class="bg-white border p-10 rounded-[2.5rem]"><p class="loading-dots text-lg font-bold">Procesando</p></div></div>` : ''}
+                            <div id="chat-end"></div>
+                        </div>
+
+                        <div class="w-full max-w-xl mx-auto mb-16 relative">
+                            <form onsubmit="sendMessage(event)" class="bg-white border border-black/10 rounded-2xl p-1.5 shadow-xl flex items-center transition-all focus-within:border-black focus-within:ring-4 focus-within:ring-black/5">
+                                <div class="p-2 opacity-20 text-black"><i data-lucide="align-left"></i></div>
+                                <input id="chat-input" type="text" placeholder="Pega tus apuntes o haz una pregunta..." class="flex-1 bg-transparent py-2 px-2 outline-none text-sm font-medium text-black">
+                                <button type="submit" class="w-10 h-10 bg-black text-white rounded-xl flex items-center justify-center hover:scale-105 active:scale-90 transition-all"><i data-lucide="send"></i></button>
+                            </form>
+                        </div>
+                    </main>
+                </div>`;
+            const scrollBox = document.getElementById('chat-messages');
+            if(scrollBox) scrollBox.scrollTop = scrollBox.scrollHeight;
+        }
+
+        function renderFocus(container) {
+            const isStudy = timerMode === 'study';
+            document.body.className = `transition-theme selection:bg-current selection:text-white ${isStudy ? 'mode-study' : 'mode-rest'}`;
+            container.innerHTML = `
+                <div class="max-w-7xl mx-auto px-6 py-12 flex flex-col items-center justify-center min-h-[70vh]">
+                    <div class="text-center space-y-12">
+                        <header class="space-y-4">
+                            <div class="flex justify-center items-center gap-4 mb-2"><i data-lucide="${isStudy ? 'brain' : 'coffee'}"></i>${isTimerRunning && isStudy ? `<div class="flex items-center gap-2 px-3 py-1 bg-white/10 rounded-full border border-white/20"><i data-lucide="volume-2" class="animate-pulse"></i><span class="text-[10px] font-bold uppercase tracking-widest italic">Audio Inmersivo</span></div>` : ''}</div>
+                            <h1 class="text-xs font-black uppercase tracking-[0.5em] opacity-50">${isStudy ? 'BLOQUE CONCENTRACIÓN' : 'RECARGA SISTEMA'}</h1>
+                            <p class="timer-display tabular-nums">${formatTime(timeLeft)}</p>
+                        </header>
+                        <div class="flex flex-wrap justify-center gap-8 items-center pt-8">
+                            <button onclick="resetTimer()" class="p-6 rounded-full border border-current opacity-30 hover:opacity-100"><i data-lucide="rotate-ccw"></i></button>
+                            <button onclick="toggleTimer()" class="p-10 rounded-full border-2 border-current transition-all transform active:scale-95 ${isTimerRunning ? 'bg-current text-white' : ''}">
+                                <i data-lucide="${isTimerRunning ? 'pause' : 'play'}" class="${isTimerRunning ? (isStudy ? 'text-black' : 'text-white') : ''}"></i>
+                            </button>
+                            <button onclick="switchTimerMode()" class="p-6 rounded-full border border-current opacity-30 hover:opacity-100 text-[10px] font-black uppercase tracking-widest">Saltar</button>
+                        </div>
+                    </div>
+                </div>`;
+        }
+
+        function renderDetails(container) {
+            const s = scheduleData.find(x => x.id === selectedSubject?.id) || scheduleData[0];
+            container.innerHTML = `
+                <div class="max-w-7xl mx-auto px-6 py-12">
+                    <header class="mb-24 flex flex-col md:flex-row justify-between items-start gap-8">
+                        <div>
+                            <button onclick="setView('home')" class="mb-8 opacity-40 uppercase text-[10px] font-black tracking-widest flex items-center gap-2 hover:opacity-100 text-black"><i data-lucide="chevron-left"></i> Regresar</button>
+                            <h1 class="text-6xl font-light uppercase tracking-widest text-black">${s.name}</h1>
+                            <div class="mt-4 text-[10px] font-bold uppercase tracking-[0.2em] opacity-40 text-black">${s.isRecovery ? 'RECUPERACIÓN JUNIO' : 'SEMESTRE II'}</div>
+                        </div>
+                        <button id="exam-gen-btn" onclick="generateMockExams()" class="px-8 py-4 border-2 border-black text-[10px] font-black uppercase tracking-widest rounded-full hover:bg-black hover:text-white transition-all">
+                            ✨ Generar Preguntas de Examen
+                        </button>
+                    </header>
+                    <div class="grid md:grid-cols-2 gap-20 animate-in fade-in duration-700">
+                        <div><h3 class="font-black uppercase text-xs mb-8 text-black">Temario Oficial</h3>${s.details.temario.map(t=>`<p class="py-4 border-b border-black/5 uppercase text-sm font-medium tracking-tight text-black">${t}</p>`).join('')}</div>
+                        <div><h3 class="font-black uppercase text-xs mb-8 text-black">Hito de Examen</h3><p class="text-4xl font-light tracking-tighter text-black">${s.details.examen}</p></div>
+                    </div>
+                </div>`;
+        }
+
+        // --- CORE HANDLERS ---
+        function changeMonth(offset) { selectedDate = new Date(selectedDate.getFullYear(), selectedDate.getMonth() + offset, 1); render(); }
+        function selectDate(iso) { selectedDate = new Date(iso); render(); }
+        function toggleEventForm() { const form = document.getElementById('event-form'); if (form) form.classList.toggle('hidden'); }
+        async function saveEvent() {
+            const start = document.getElementById('ev-in').value;
+            const end = document.getElementById('ev-out').value;
+            const txt = document.getElementById('ev-text').value;
+            if(!txt) return;
+            const key = selectedDate.toLocaleDateString('sv-SE');
+            if(!window.events[key]) window.events[key] = [];
+            window.events[key].push({ id: Date.now().toString(), startHour: start, endHour: end, text: txt });
+            window.events[key].sort((a,b) => a.startHour.localeCompare(b.startHour));
+            await window.saveEventsToCloud(key);
+            render();
+        }
+        async function deleteEvent(id) {
+            const key = selectedDate.toLocaleDateString('sv-SE');
+            window.events[key] = window.events[key].filter(e => e.id !== id);
+            await window.saveEventsToCloud(key);
+            render();
+        }
+        function setActiveGrade(id) { activeGradeSubject = id; render(); }
+        async function addGradeRow() {
+            if(!window.subjectGrades[activeGradeSubject]) window.subjectGrades[activeGradeSubject] = [];
+            window.subjectGrades[activeGradeSubject].push({ id: Date.now().toString(), name: '', weight: 0, score: 0 });
+            await window.saveGradesToCloud(activeGradeSubject); render();
+        }
+        async function updateGradeRow(id, field, value) {
+            window.subjectGrades[activeGradeSubject] = window.subjectGrades[activeGradeSubject].map(r => r.id === id ? {...r, [field]: value} : r);
+            await window.saveGradesToCloud(activeGradeSubject); render();
+        }
+        async function deleteGradeRow(id) {
+            window.subjectGrades[activeGradeSubject] = window.subjectGrades[activeGradeSubject].filter(r => r.id !== id);
+            await window.saveGradesToCloud(activeGradeSubject); render();
+        }
+        function showDetails(id) { 
+            const s = scheduleData.find(x => x.id === id);
+            activeGradeSubject = id;
+            selectedSubject = s;
+            setView('details'); 
+        }
+
+        // --- TIMER ---
+        function toggleTimer() {
+            if (isTimerRunning) { clearInterval(timerInterval); isTimerRunning = false; stopNoise(); }
+            else { initAudioContext(); isTimerRunning = true; timerInterval = setInterval(() => { timeLeft--; if(timeLeft<=0) switchTimerMode(); updateTimerUI(); }, 1000); }
+            render();
+        }
+        function resetTimer() { clearInterval(timerInterval); isTimerRunning = false; timeLeft = timerMode === 'study' ? 50 * 60 : 10 * 60; stopNoise(); render(); }
+        function switchTimerMode() { timerMode = timerMode === 'study' ? 'rest' : 'study'; timeLeft = timerMode === 'study' ? 50 * 60 : 10 * 60; isTimerRunning = false; clearInterval(timerInterval); stopNoise(); render(); }
+        function updateTimerUI() { const t = document.querySelector('.timer-display'); if(t) t.innerText = formatTime(timeLeft); }
+        function formatTime(s) { return `${Math.floor(s/60).toString().padStart(2,'0')}:${(s%60).toString().padStart(2,'0')}`; }
+
+        function initAudioContext() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+        function startNoise() {
+            if(noiseSource || timerMode !== 'study' || currentView !== 'focus' || !isTimerRunning) return;
+            initAudioContext();
+            const bufferSize = 2 * audioCtx.sampleRate;
+            const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+            const output = noiseBuffer.getChannelData(0);
+            let lastOut = 0.0;
+            for (let i = 0; i < bufferSize; i++) {
+                const white = Math.random() * 2 - 1;
+                output[i] = (lastOut + (0.02 * white)) / 1.02;
+                lastOut = output[i];
+                output[i] *= 3.5; 
+            }
+            noiseSource = audioCtx.createBufferSource();
+            noiseSource.buffer = noiseBuffer;
+            noiseSource.loop = true;
+            const lowpass = audioCtx.createBiquadFilter();
+            lowpass.type = 'lowpass'; lowpass.frequency.setValueAtTime(400, audioCtx.currentTime); 
+            const gain = audioCtx.createGain(); gain.gain.setValueAtTime(0.06, audioCtx.currentTime);
+            noiseSource.connect(lowpass); lowpass.connect(gain); gain.connect(audioCtx.destination);
+            noiseSource.start();
+        }
+        function stopNoise() { if (noiseSource) { try { noiseSource.stop(); } catch(e){} noiseSource = null; } }
+
+        setInterval(() => { if(isTimerRunning && timerMode === 'study' && currentView === 'focus') startNoise(); else stopNoise(); }, 500);
+
+        // --- IA INTERACTION ---
+        async function sendMessage(e) {
+            e.preventDefault();
+            const input = document.getElementById('chat-input');
+            if (!input) return;
+            const userText = input.value.trim();
+            if(!userText || isChatLoading) return;
+            chatMessages.push({ role: 'user', text: userText });
+            input.value = ''; isChatLoading = true; render();
+            const prompt = `JAIME (ESTUDIANTE FYCO UCA): ${userText}. Si te pasa apuntes, haz un resumen académico impecable con jerarquías y negritas. Si es una duda, resuélvela con precisión financiera.`;
+            const response = await callGemini(prompt);
+            chatMessages.push({ role: 'assistant', text: response });
+            isChatLoading = false; render();
+        }
+
+        window.onload = () => { if(window.isDataLoaded) render(); };
+    </script>
+</body>
+</html>
